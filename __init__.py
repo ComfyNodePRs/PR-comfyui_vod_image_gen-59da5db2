@@ -45,19 +45,12 @@ import requests
 import torch
 from PIL import Image
 
-try:
-    from tencentcloud.common import credential
-    from tencentcloud.common.common_client import CommonClient
-    from tencentcloud.common.exception.tencent_cloud_sdk_exception import (
-        TencentCloudSDKException,
-    )
-    from tencentcloud.common.profile.client_profile import ClientProfile
-    from tencentcloud.common.profile.http_profile import HttpProfile
-except ImportError as _exc:  # pragma: no cover
-    raise ImportError(
-        "ImageGen node requires the Tencent Cloud Python SDK (for VOD fallback). "
-        "Install with: pip install tencentcloud-sdk-python-common"
-    ) from _exc
+# Tencent Cloud SDK 是**懒加载**（见 _build_vod_client / _vod_call）。
+# 历史教训：之前在模块顶层硬 import tencentcloud + 失败就 raise ImportError，
+# 结果只要 ComfyUI 的 Python 环境没装 SDK，整个 custom node 启动时就被 ComfyUI
+# 静默跳过——UI 里完全找不到节点，控制台只有一行不显眼的报错。
+# 改成 lazy import 后：只用 OpenAI 路径的用户根本不需要装 tencentcloud SDK，
+# 节点也能正常注册到 UI。SDK 缺失只会在调 VOD 时报一条清晰的错。
 
 
 # --- 协议常量 --------------------------------------------------------------
@@ -259,7 +252,22 @@ def _call_openai(base_url: str, model: str, api_key: str, timeout_sec: int,
 
 # --- VOD 协议（腾讯云 AIGC 图像）------------------------------------------
 
-def _build_vod_client(secret_id: str, secret_key: str, region: str) -> CommonClient:
+def _build_vod_client(secret_id: str, secret_key: str, region: str):
+    """构造 VOD CommonClient。**lazy import** SDK：让纯 OpenAI 用户不用装
+    tencentcloud-sdk-python-common 也能注册节点。"""
+    try:
+        from tencentcloud.common import credential
+        from tencentcloud.common.common_client import CommonClient
+        from tencentcloud.common.profile.client_profile import ClientProfile
+        from tencentcloud.common.profile.http_profile import HttpProfile
+    except ImportError as exc:
+        raise RuntimeError(
+            "VOD path needs tencentcloud-sdk-python-common. Install with: "
+            "pip install tencentcloud-sdk-python-common  "
+            "(only required when actually using the VOD fallback; OpenAI-only "
+            "workflows don't need this dependency.)"
+        ) from exc
+
     cred = credential.Credential(secret_id, secret_key)
     profile = ClientProfile()
     profile.httpProfile = HttpProfile()
@@ -295,7 +303,13 @@ def _build_output_config(aspect_ratio: str, resolution: str) -> dict:
     return cfg
 
 
-def _vod_call(client: CommonClient, action: str, params: dict) -> dict:
+def _vod_call(client, action: str, params: dict) -> dict:
+    # 走到这里说明 _build_vod_client 已经成功 import 过 SDK；这里 import 拿
+    # exception 类只是为了能精确捕获，不存在二次失败的风险。
+    from tencentcloud.common.exception.tencent_cloud_sdk_exception import (
+        TencentCloudSDKException,
+    )
+
     try:
         raw = client.call(action, params)
     except TencentCloudSDKException as e:
@@ -586,3 +600,11 @@ NODE_CLASS_MAPPINGS = {
 NODE_DISPLAY_NAME_MAPPINGS = {
     "TencentVODAIGCImage": "Image Gen (OpenAI → VOD fallback)",
 }
+
+# 启动时打一行到 ComfyUI 控制台，方便用户一眼确认节点是否被加载（"我 UI 里找
+# 不到这个节点"的排查第一步）。
+print(
+    "[comfyui_vod_image_gen] loaded: "
+    "Image Gen (OpenAI → VOD fallback) "
+    "[image/generation > TencentVODAIGCImage]"
+)

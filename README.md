@@ -18,11 +18,20 @@ fallback exists to ride out throttling, not to mask a broken upstream.
 ```bash
 cd ComfyUI/custom_nodes
 git clone git@github.com:kq0715/comfyui_vod_image_gen.git
+# Optional — only needed if you want the VOD fallback path. The OpenAI-only
+# path needs nothing beyond what ComfyUI already ships.
 pip install -r comfyui_vod_image_gen/requirements.txt
 ```
 
 Then restart ComfyUI. The node shows up under **image/generation** as
-**Image Gen (OpenAI → VOD fallback)**.
+**Image Gen (OpenAI → VOD fallback)**. On startup ComfyUI's console will
+print:
+
+```
+[comfyui_vod_image_gen] loaded: Image Gen (OpenAI → VOD fallback) [image/generation > TencentVODAIGCImage]
+```
+
+If that line isn't there, the node didn't load — see *Troubleshooting* below.
 
 ## Inputs
 
@@ -89,3 +98,20 @@ always take precedence over env vars when present.
 * `OutputConfig.StorageMode` on VOD is forced to `Temporary`; this node
   downloads the generated image into a tensor immediately and never relies
   on long-lived Tencent-hosted URLs.
+
+## Troubleshooting
+
+**The node doesn't show up in the UI.** Check, in order:
+
+1. The repo is cloned at `ComfyUI/custom_nodes/comfyui_vod_image_gen/`
+   (exactly one level deep — not nested in another subdirectory). The
+   directory must contain `__init__.py` directly.
+2. ComfyUI was fully restarted (not just the browser tab — the server
+   process).
+3. Look at the ComfyUI server console for the `[comfyui_vod_image_gen]
+   loaded: ...` line at startup. If it's not there, scroll up for any
+   traceback from this module.
+4. If you see `ModuleNotFoundError: No module named 'tencentcloud'` only
+   when you *run* the node and select the VOD path, that's expected — that
+   path needs `pip install tencentcloud-sdk-python-common`. The OpenAI-only
+   path doesn't.
